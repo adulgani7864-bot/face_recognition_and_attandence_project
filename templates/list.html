@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Registered Users</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="p-6 bg-gray-50 min-h-screen">
+  <div class="max-w-4xl mx-auto bg-white p-6 rounded-lg shadow">
+    <h1 class="text-2xl font-bold mb-4">Registered Users</h1>
+    {% if not people %}
+      <p>No users registered yet.</p>
+    {% else %}
+      <table class="w-full table-auto border-collapse">
+        <thead>
+          <tr>
+            <th class="text-left p-2">ID</th>
+            <th class="text-left p-2">Name</th>
+            <th class="text-left p-2">Photo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for pid, info in people.items() %}
+            <tr class="border-t">
+              <td class="p-2 align-top">{{ pid }}</td>
+              <td class="p-2 align-top">{{ info.name }}</td>
+              <td class="p-2">
+                {% set ref_jpg = 'reference_faces/' + pid + '.jpg' %}
+                {% set ref_png = 'reference_faces/' + pid + '.png' %}
+                {% if info.photo %}
+                  <img src="{{ url_for('static', filename=info.photo) }}" alt="photo" width="120" class="rounded" />
+                {% else %}
+                  <img src="{{ url_for('static', filename=ref_jpg) }}" onerror="this.onerror=null;this.src='{{ url_for('static', filename=ref_png) }}';" alt="photo" width="120" class="rounded" />
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+    <p class="mt-4"><a href="/" class="text-green-600">Back to register</a></p>
+  </div>
+</body>
+</html>

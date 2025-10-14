@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Face Recognition Attendance — Separated Video & Content</title>
+
+  <!-- MediaPipe libs -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js" crossorigin="anonymous"></script>
+
+  <style>
+    :root{
+      --page-bg: #f0f6ff;
+      --card-bg: #ffffff;
+      --accent: #2196F3;   /* blue */
+      --accent-700: #1976D2;
+      --muted: #6b7280;
+    }
+
+    html,body { height:100%; margin:0; font-family: Inter, Arial, sans-serif; background:var(--page-bg); }
+
+    /* top-level layout: video panel + content panel (separate containers) */
+    .page {
+      min-height:auto;
+      display:flex;
+      gap:28px;
+      align-items:flex-start;
+      justify-content:center;
+      padding:28px;
+      box-sizing:border-box;
+      flex-wrap:wrap; /* will stack on small screens */
+      background-color: #f3f3f3;
+    }
+
+    /* VIDEO panel (canvas lives here) */
+    .video-panel {
+      width: 600px;
+      max-width: calc(100% - 40px);
+      background: var(--card-bg);
+      border-radius: 10px;
+      box-shadow: 0 8px 30px rgba(16,24,40,0.06);
+      padding: 12px;
+      position: relative; /* overlay absolute children will be relative to this */
+      overflow: hidden;
+    }
+
+    /* keep the backing video off-screen but present in DOM (avoid display:none) */
+    #input_video {
+      position: absolute;
+      left: -9999px;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+    }
+
+    /* Canvas scales to panel width but has independent internal pixel size */
+    #output_canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 8px;
+      background: #0f172a11;
+    }
+    .nav{
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 20px;
+        padding-top: 10px;
+    }
+    .headding{
+        text-align: center;
+        font-size: 22px;
+        font-weight: bold;
+        color: #000;
+        padding-top: 25px;
+
+    }
+
+    /* overlay used for face->person selection, positioned inside video-panel */
+    .face-selection-overlay {
+      position: absolute;
+      display: none;
+      z-index: 30;
+      background: rgba(255,255,255,0.98);
+      border: 2px solid var(--accent);
+      border-radius: 8px;
+      padding: 10px;
+      min-width: 220px;
+      box-shadow: 0 8px 20px rgba(16,24,40,0.08);
+      transform: translate(-50%, -120%); /* show above click */
+    }
+    .face-selection-overlay select { width: 100%; margin-top:8px; padding:6px; }
+    .face-selection-overlay .row { display:flex; justify-content:space-between; gap:8px; margin-top:8px; }
+    .face-selection-overlay button { padding:6px 10px; border-radius:6px; border:none; cursor:pointer; }
+    .overlay-cancel-btn { background: #eee; color: #111; }
+
+    /* CONTENT panel (controls, people list, etc.) */
+    .content-panel {
+      max-width: 700px;
+      width: 100%;
+      background: var(--card-bg);
+      border-radius: 10px;
+      box-shadow: 0 8px 30px rgba(16,24,40,0.06);
+      padding: 22px;
+    }
+
+    h1 { margin:0 0 12px; font-size:26px; color:#0f172a; }
+    .current-time { background: #e9f5ff; color: var(--accent-700); padding:10px; border-radius:6px; font-weight:600; margin-bottom:12px; }
+    .controls { margin:10px 0 18px; display:flex; gap:8px; flex-wrap:wrap; }
+    button { background: var(--accent); color: white; border: none; padding:10px 14px; border-radius:8px; cursor:pointer; font-size:15px; }
+    button:hover { background: var(--accent-700); }
+    button:disabled { background:#cfe9ff; color:#94c5ff; cursor:not-allowed; }
+
+    .status { margin:10px 0; font-weight:700; color: var(--muted); }
+    .status.active { color: var(--accent); }
+    .status.inactive { color: #f44336; }
+
+    .attendance-feedback { margin:10px 0; padding:12px; border-radius:8px; display:none; font-weight:700; }
+    .attendance-feedback.success { background:#e6f4ff; color: #0b4f7a; border:1px solid #cfe9ff; }
+    .attendance-feedback.error { background:#fff0f0; color:#7a1717; border:1px solid #ffcccc; }
+
+    .people-section { margin-top:16px; }
+    .people-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-top:12px; }
+    .person-card { background:#fbfdff; padding:12px; border-radius:10px; text-align:center; border:1px solid #eff6ff; }
+    .person-image { width:72px; height:72px; border-radius:50%; object-fit:cover; margin-bottom:8px; }
+    .person-name { font-weight:700; color:#0f172a; }
+    .mark-attendance-btn { background: var(--accent); margin-top:8px; padding:6px 10px; font-size:13px; }
+
+    .nav { margin-top:14px; display:flex; gap:10px; flex-wrap:wrap; }
+    .nav a { color:var(--accent); text-decoration:none; font-weight:600; }
+
+    @media (max-width:980px){
+      .page { padding:16px; gap:12px; }
+      .video-panel, .content-panel { width: 100%; max-width: 100%; }
+      .face-selection-overlay { transform: translate(-50%, 6%); } /* show below on small screens */
+    }
+  </style>
+</head>
+<body>
+    <div class="headding">
+         <h2>👤 Face Recognition Attendance System</h2>
+    </div>
+  <div class="page">
+    <!-- VIDEO (separate container) -->
+    <div class="video-panel" id="video-panel">
+      <!-- hidden but present video element used by MediaPipe -->
+      <video id="input_video" playsinline muted></video>
+      <canvas id="output_canvas" width="640" height="480"></canvas>
+
+      <div class="face-selection-overlay" id="face-selection-overlay">
+        <div style="font-weight:700">Who is this person?</div>
+        <select id="person-select"><option value="">Select person...</option></select>
+        <div class="row">
+          <button id="overlay-mark-btn">Mark</button>
+          <button id="overlay-cancel-btn" class="overlay-cancel-btn">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CONTENT (separate container) -->
+    <div class="content-panel">
+      <h3>👤 Make sure your pressence !</h3>
+      <div class="current-time" id="current-time">Loading time...</div>
+
+      <div class="controls">
+        <button id="startButton">📹 Start Camera</button>
+        <button id="stopButton" disabled>⏹️ Stop Camera</button>
+        <button onclick="location.href='/register'">➕ Register Yourself</button>
+      </div>
+
+      <div class="status inactive" id="status">Camera Not Started</div>
+      <div class="attendance-feedback" id="attendance-feedback"></div>
+
+      <div class="people-section">
+        <h3>📋 Registered People</h3>
+        <div class="people-grid" id="people-grid"></div>
+      </div>
+
+      <div class="nav">
+        <button onclick="window.open('/attendance','_blank')">📊 View Attendance</button>
+        <button onclick="location.href='/'">🏠 Home</button>
+        
+      </div>
+    </div>
+  </div>
+
+<script>
+  // DOM refs
+  const videoPanel = document.getElementById('video-panel');
+  const videoElement = document.getElementById('input_video');
+  const canvasElement = document.getElementById('output_canvas');
+  const canvasCtx = canvasElement.getContext('2d');
+
+  const startButton = document.getElementById('startButton');
+  const stopButton = document.getElementById('stopButton');
+  const statusEl = document.getElementById('status');
+  const attendanceFeedbackEl = document.getElementById('attendance-feedback');
+
+  const overlay = document.getElementById('face-selection-overlay');
+  const personSelect = document.getElementById('person-select');
+  const overlayMarkBtn = document.getElementById('overlay-mark-btn');
+  const overlayCancelBtn = document.getElementById('overlay-cancel-btn');
+
+  const peopleGrid = document.getElementById('people-grid');
+  const timeEl = document.getElementById('current-time');
+
+  let faceDetection = null;
+  let camera = null;
+  let lastDetectionResults = null;
+  let people = {}; // expected from /get-people
+  let selectedFaceIndex = -1;
+
+  // Time display
+  function updateTime(){
+    const now = new Date();
+    timeEl.textContent = `📅 ${now.toLocaleDateString()} | ⏰ ${now.toLocaleTimeString()}`;
+  }
+  updateTime();
+  setInterval(updateTime, 1000);
+
+  // Load people from server
+  async function loadPeople(){
+    try{
+      const res = await fetch('/get-people');
+      if (!res.ok) throw new Error('failed to load people');
+      people = await res.json();
+    }catch(e){
+      // fallback: sample data if server not present
+      people = people || {
+        "1": { name: "Alice", image: "images/alice.jpg" },
+        "2": { name: "Bob", image: "images/bob.jpg" }
+      };
+      console.warn('Using fallback sample people (server /get-people might be unavailable).', e);
+    }
+    // populate select & grid
+    personSelect.innerHTML = '<option value="">Select person...</option>';
+    peopleGrid.innerHTML = '';
+    Object.entries(people).forEach(([id, p]) => {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = p.name;
+      personSelect.appendChild(opt);
+
+      const card = document.createElement('div');
+      card.className = 'person-card';
+      card.innerHTML = `
+        <img class="person-image" src="${p.image || ''}" onerror="this.style.display='none'" />
+        <div class="person-name">${p.name}</div>
+        <button class="mark-attendance-btn" onclick="markAttendance('${id}')">✓ Mark Present</button>
+      `;
+      peopleGrid.appendChild(card);
+    });
+  }
+
+  // Receive detection results and draw
+  function onResults(results){
+    lastDetectionResults = results;
+
+    // ensure canvas internal pixel size matches image for accurate coordinates
+    const w = results.image?.width || videoElement.videoWidth || 640;
+    const h = results.image?.height || videoElement.videoHeight || 480;
+    if (canvasElement.width !== w || canvasElement.height !== h) {
+      canvasElement.width = w;
+      canvasElement.height = h;
+    }
+
+    // draw frame
+    canvasCtx.save();
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+    canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+    if (results.detections && results.detections.length) {
+      for (let i = 0; i < results.detections.length; i++){
+        const detection = results.detections[i];
+        const bbox = detection.boundingBox;
+        const x = bbox.xCenter * canvasElement.width - (bbox.width * canvasElement.width) / 2;
+        const y = bbox.yCenter * canvasElement.height - (bbox.height * canvasElement.height) / 2;
+        const width = bbox.width * canvasElement.width;
+        const height = bbox.height * canvasElement.height;
+
+        // draw glowing box
+        canvasCtx.strokeStyle = '#00FF00';
+        canvasCtx.lineWidth = 3;
+        canvasCtx.shadowColor = '#00FF00';
+        canvasCtx.shadowBlur = 10;
+        canvasCtx.strokeRect(x, y, width, height);
+        canvasCtx.shadowBlur = 0;
+
+        // label
+        const conf = (detection.score && detection.score.length) ? (detection.score[0]*100).toFixed(1) : '95.0';
+        canvasCtx.fillStyle = '#00FF00';
+        canvasCtx.font = '16px Arial';
+        canvasCtx.fillText(`Click to identify — ${conf}%`, x, Math.max(14, y - 6));
+      }
+      statusEl.textContent = `Detecting ${results.detections.length} face(s) — Click a face to mark attendance`;
+      statusEl.className = 'status active';
+      canvasElement.style.cursor = 'pointer';
+    } else {
+      statusEl.textContent = 'No faces detected';
+      statusEl.className = 'status active';
+      canvasElement.style.cursor = 'default';
+    }
+
+    canvasCtx.restore();
+  }
+
+  // Click handling: convert event pos to canvas pixel coords (account for CSS scaling)
+  canvasElement.addEventListener('click', function(evt){
+    if (!lastDetectionResults || !lastDetectionResults.detections) return;
+
+    const rect = canvasElement.getBoundingClientRect();
+    const scaleX = canvasElement.width / rect.width;
+    const scaleY = canvasElement.height / rect.height;
+    const clickX = (evt.clientX - rect.left) * scaleX;
+    const clickY = (evt.clientY - rect.top) * scaleY;
+
+    // find which face bbox contains the click
+    for (let i=0;i<lastDetectionResults.detections.length;i++){
+      const d = lastDetectionResults.detections[i];
+      const bb = d.boundingBox;
+      const x = bb.xCenter * canvasElement.width - (bb.width * canvasElement.width) / 2;
+      const y = bb.yCenter * canvasElement.height - (bb.height * canvasElement.height) / 2;
+      const w = bb.width * canvasElement.width;
+      const h = bb.height * canvasElement.height;
+
+      if (clickX >= x && clickX <= x + w && clickY >= y && clickY <= y + h) {
+        selectedFaceIndex = i;
+        // position overlay inside videoPanel relative to videoPanel rect
+        const vpRect = videoPanel.getBoundingClientRect();
+        overlay.style.left = (evt.clientX - vpRect.left) + 'px';
+        overlay.style.top = (evt.clientY - vpRect.top) + 'px';
+        overlay.style.display = 'block';
+        return;
+      }
+    }
+    // if no face clicked, hide overlay
+    hideFaceSelection();
+  });
+
+  function hideFaceSelection(){
+    overlay.style.display = 'none';
+    selectedFaceIndex = -1;
+    personSelect.value = '';
+  }
+
+  // Mark attendance using the overlay selection
+  overlayMarkBtn.addEventListener('click', async () => {
+    const pid = personSelect.value;
+    if (!pid) {
+      showAttendanceFeedback('Please select a person', 'error');
+      return;
+    }
+    await markAttendance(pid);
+    hideFaceSelection();
+  });
+  overlayCancelBtn.addEventListener('click', hideFaceSelection);
+
+  // Mark attendance by ID (used by overlay and person-card buttons)
+  async function markAttendance(personId){
+    try {
+      const res = await fetch('/mark-attendance', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ person_id: personId })
+      });
+      const data = await res.json();
+      if (data.success) showAttendanceFeedback(data.message || 'Marked present', 'success');
+      else showAttendanceFeedback(data.message || data.error || 'Failed', 'error');
+    } catch (err) {
+      showAttendanceFeedback('Network error: ' + err.message, 'error');
+    }
+  }
+
+  function showAttendanceFeedback(msg, type){
+    attendanceFeedbackEl.textContent = msg;
+    attendanceFeedbackEl.className = 'attendance-feedback ' + (type === 'success' ? 'success' : 'error');
+    attendanceFeedbackEl.style.display = 'block';
+    setTimeout(()=> attendanceFeedbackEl.style.display = 'none', 4000);
+  }
+
+  // Camera start/stop
+  async function startCamera(){
+    try {
+      statusEl.textContent = 'Initializing camera and face detection...';
+      statusEl.className = 'status active';
+
+      if (!faceDetection) {
+        faceDetection = new FaceDetection({
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`
+        });
+        faceDetection.setOptions({
+          model: 'short',
+          minDetectionConfidence: 0.4,
+          minSuppressionThreshold: 0.3
+        });
+        faceDetection.onResults(onResults);
+      }
+
+      // prepare video element
+      videoElement.muted = true;
+      videoElement.playsInline = true;
+
+      // MediaPipe Camera helper (wraps getUserMedia)
+      camera = new Camera(videoElement, {
+        onFrame: async () => {
+          if (faceDetection && videoElement.readyState === 4) {
+            await faceDetection.send({ image: videoElement });
+          }
+        },
+        width: 640,
+        height: 480,
+        facingMode: 'user'
+      });
+
+      await camera.start();
+
+      // set canvas pixel size to actual video resolution
+      canvasElement.width = videoElement.videoWidth || 640;
+      canvasElement.height = videoElement.videoHeight || 480;
+
+      startButton.disabled = true;
+      stopButton.disabled = false;
+      statusEl.textContent = 'Camera started — Click on faces to mark attendance';
+      statusEl.className = 'status active';
+
+    } catch (err) {
+      console.error('startCamera error', err);
+      statusEl.textContent = 'Error: Could not access camera (check permissions & secure context)';
+      statusEl.className = 'status inactive';
+    }
+  }
+  async function stopCamera(){
+    try {
+      if (camera) await camera.stop();
+    } catch(e) {}
+    canvasCtx.clearRect(0,0,canvasElement.width, canvasElement.height);
+    startButton.disabled = false;
+    stopButton.disabled = true;
+    statusEl.textContent = 'Camera stopped';
+    statusEl.className = 'status inactive';
+    hideFaceSelection();
+  }
+
+  // wire buttons
+  startButton.addEventListener('click', startCamera);
+  stopButton.addEventListener('click', stopCamera);
+
+  // placeholder message on canvas (until camera starts)
+  canvasCtx.fillStyle = '#eef6ff';
+  canvasCtx.fillRect(0,0,canvasElement.width, canvasElement.height);
+  canvasCtx.fillStyle = '#335b7b';
+  canvasCtx.font = '20px Arial';
+  canvasCtx.textAlign = 'center';
+  canvasCtx.fillText('Click "Start Camera" to begin attendance tracking', canvasElement.width/2, canvasElement.height/2);
+
+  // initial load
+  loadPeople();
+</script>
+</body>
+</html>

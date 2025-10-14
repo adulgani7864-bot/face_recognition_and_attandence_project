@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Face Recognition — Separated Containers</title>
+
+  <!-- MediaPipe libs -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js" crossorigin="anonymous"></script>
+
+  <style>
+    :root {
+      --card-bg: #fff;
+      --page-bg: #f0f0f0;
+      --accent: #4CAF50;
+    }
+
+    html,body { height:100%; margin:0; padding:0; font-family: Arial, sans-serif; background:var(--page-bg); }
+
+    /* Layout: video container separate from controls container */
+    .page {
+      min-height:auto;
+      display:flex;
+      gap:24px;
+      align-items:flex-start;
+      justify-content:center;
+      align-items: center;
+      padding:25px;
+      flex-wrap:wrap; /* stacks on small screens */
+    }
+
+    .video-container {
+      width: 640px;
+      height: 480px;
+      background: #ccc;
+      border-radius: 10px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.08);
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      position:relative;
+      overflow:hidden;
+    }
+
+    /* hidden video used as MediaPipe input (must exist but not shown) */
+    #input_video { display:none; }
+
+    /* canvas will scale to container width but we also set its internal pixel width/height in JS */
+    #output_canvas {
+      width:100%;
+      height:100%;
+      display:block;
+      border-radius: 10px;
+      background-color: #ccc!important;
+    }
+
+    .container {
+      max-width:700px;
+      width:100%;
+      background:var(--card-bg);
+      border-radius:10px;
+      padding:30px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.08);
+    }
+
+      .headding {
+        text-align: center;
+        font-size: 22px;
+        font-weight: bold;
+        color: #000;
+        padding-top: 25px;
+    }
+   
+    h1 { margin-top:0; color:#000; font-size:26px; }
+    .controls { margin:14px 0; }
+    button {
+      background-color:#1976D2;
+      color:#fff;
+      padding:10px 16px;
+      margin:6px 6px 6px 0;
+      border:0;
+      border-radius:6px;
+      cursor:pointer;
+      font-size:15px;
+    }
+    button:disabled { background:#ccc; cursor:not-allowed; }
+
+    .status { margin:12px 0; font-weight:700; }
+    .status.active { color:var(--accent); }
+    .status.inactive { color:#f44336; }
+
+    .info { margin-top:16px; background:#e7f3ff; padding:12px; border-left:4px solid #2196F3; border-radius:6px; }
+
+    @media (max-width:900px) {
+      .page { flex-direction:column; padding:16px; align-items:center; }
+      .video-container, .container { width: 95%; max-width: 900px; }
+      .video-container { height: calc(95vw * 0.75); } /* keep approx 4:3 */
+      #output_canvas { height:100%; }
+    }
+  </style>
+</head>
+<body>
+    <div class="headding">
+         <h2>🎯 Face Recognition with Bounding Box</h2>
+    </div>
+         
+  <div class="page">
+    <!-- VIDEO / CANVAS container (only canvas visible) -->
+    <div class="video-container" id="video-box">
+      <!-- video must exist for MediaPipe Camera; keep it hidden -->
+       
+      <video id="input_video" playsinline></video>
+      <canvas id="output_canvas"></canvas>
+    </div>
+
+    <!-- Separate content / controls container -->
+    <div class="container">
+      <h3>Make sure your pressence !</h3>
+
+      <div class="controls">
+        <button id="startButton" onclick="startCamera()">📹 Start Camera</button>
+        <button id="stopButton" onclick="stopCamera()" disabled>⏹️ Stop Camera</button>
+        <button id="captureButton" onclick="captureImage()" disabled>📸 Capture Face</button>
+        <button id="galleryButton" onclick="viewGallery()">🖼️ View Gallery</button>
+      </div>
+
+      <div class="status inactive" id="status">Camera Not Started</div>
+      <div id="capture-feedback" style="display:none; margin:10px 0; padding:10px; color:#fff; border-radius:6px;"></div>
+
+      <div class="info">
+        <h3>How it works:</h3>
+        <p>• Click "Start Camera" to begin live face detection</p>
+        <p>• Move your face around — the system will track it in real-time</p>
+        <p>• Green glowing boxes will follow your face as you move</p>
+        <p>• Click "📸 Capture Face" to save image with bounding boxes</p>
+        <p>• View all captured images in the gallery</p>
+      </div>
+
+      <div style="margin-top:14px"><a href="/" style="color:#2196F3; text-decoration:none;">← Back to Contact Form</a></div>
+    </div>
+  </div>
+
+  <script>
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementById('output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const statusElement = document.getElementById('status');
+    const startButton = document.getElementById('startButton');
+    const stopButton = document.getElementById('stopButton');
+    const captureButton = document.getElementById('captureButton');
+    const feedbackElement = document.getElementById('capture-feedback');
+
+    let faceDetection = null;
+    let camera = null;
+    let isRunning = false;
+    let lastDetectionResults = null;
+
+    function onResults(results) {
+      lastDetectionResults = results;
+
+      // ensure canvas pixel size matches the incoming image (keeps coordinates correct)
+      const w = results.image?.width || videoElement.videoWidth || 640;
+      const h = results.image?.height || videoElement.videoHeight || 480;
+      if (canvasElement.width !== w || canvasElement.height !== h) {
+        canvasElement.width = w;
+        canvasElement.height = h;
+      }
+
+      // draw frame
+      canvasCtx.save();
+      canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+      canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+      if (results.detections && results.detections.length) {
+        results.detections.forEach((detection, idx) => {
+          const bbox = detection.boundingBox;
+          // boundingBox has normalized center/width/height in MediaPipe face_detection
+          const x = bbox.xCenter * canvasElement.width - (bbox.width * canvasElement.width) / 2;
+          const y = bbox.yCenter * canvasElement.height - (bbox.height * canvasElement.height) / 2;
+          const width = bbox.width * canvasElement.width;
+          const height = bbox.height * canvasElement.height;
+
+          // glow box
+          canvasCtx.strokeStyle = '#00FF00';
+          canvasCtx.lineWidth = 3;
+          canvasCtx.shadowColor = '#00FF00';
+          canvasCtx.shadowBlur = 10;
+          canvasCtx.strokeRect(x, y, width, height);
+          canvasCtx.shadowBlur = 0;
+
+          // confidence
+          const confidence = detection.score && detection.score.length ? (detection.score[0] * 100).toFixed(1) : '95.0';
+          canvasCtx.fillStyle = '#00FF00';
+          canvasCtx.font = '16px Arial';
+          canvasCtx.fillText(`Face: ${confidence}%`, x, Math.max(14, y - 6));
+
+          // keypoints
+          if (detection.keypoints) {
+            canvasCtx.fillStyle = '#FF0000';
+            detection.keypoints.forEach(kp => {
+              const lx = kp.x * canvasElement.width;
+              const ly = kp.y * canvasElement.height;
+              canvasCtx.beginPath();
+              canvasCtx.arc(lx, ly, 3, 0, 2 * Math.PI);
+              canvasCtx.fill();
+            });
+          }
+
+          // face ID
+          canvasCtx.fillStyle = '#00FF00';
+          canvasCtx.font = 'bold 14px Arial';
+          canvasCtx.fillText(`Face #${idx + 1}`, x, y + height + 20);
+        });
+
+        statusElement.textContent = `Detecting ${results.detections.length} face(s)`;
+        statusElement.className = 'status active';
+      } else {
+        statusElement.textContent = 'No faces detected';
+        statusElement.className = 'status active';
+      }
+
+      canvasCtx.restore();
+    }
+
+    async function startCamera() {
+      try {
+        statusElement.textContent = 'Initializing camera and face detection...';
+        statusElement.className = 'status active';
+
+        // create faceDetection if not exists
+        if (!faceDetection) {
+          faceDetection = new FaceDetection({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}` });
+          faceDetection.setOptions({
+            model: 'short',
+            minDetectionConfidence: 0.3,
+            minSuppressionThreshold: 0.3
+          });
+          faceDetection.onResults(onResults);
+        }
+
+        // set video size (necessary for some browsers)
+        videoElement.width = 640;
+        videoElement.height = 480;
+
+        // initialize camera (MediaPipe's Camera)
+        camera = new Camera(videoElement, {
+          onFrame: async () => {
+            if (faceDetection && videoElement.readyState === 4) {
+              await faceDetection.send({ image: videoElement });
+            }
+          },
+          width: 640,
+          height: 480,
+          facingMode: 'user'
+        });
+
+        await camera.start();
+
+        // set canvas initial pixel size to match video
+        canvasElement.width = videoElement.videoWidth || 640;
+        canvasElement.height = videoElement.videoHeight || 480;
+
+        isRunning = true;
+        startButton.disabled = true;
+        stopButton.disabled = false;
+        captureButton.disabled = false;
+
+        statusElement.textContent = 'Camera started - Looking for faces...';
+        statusElement.className = 'status active';
+      } catch (err) {
+        console.error('Error starting camera:', err);
+        statusElement.textContent = 'Error: Could not access camera. Check console and permissions.';
+        statusElement.className = 'status inactive';
+      }
+    }
+
+    function stopCamera() {
+      try {
+        if (camera) camera.stop();
+      } catch (e) { /* ignore */ }
+
+      canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+      isRunning = false;
+      startButton.disabled = false;
+      stopButton.disabled = true;
+      captureButton.disabled = true;
+
+      statusElement.textContent = 'Camera stopped';
+      statusElement.className = 'status inactive';
+    }
+
+    function captureImage() {
+      if (!lastDetectionResults || !lastDetectionResults.detections || lastDetectionResults.detections.length === 0) {
+        showFeedback('No face detected! Please make sure your face is visible.', 'error');
+        return;
+      }
+
+      try {
+        // create capture canvas with same pixel size
+        const captureCanvas = document.createElement('canvas');
+        captureCanvas.width = canvasElement.width;
+        captureCanvas.height = canvasElement.height;
+        const captureCtx = captureCanvas.getContext('2d');
+
+        // draw current canvas (already has bounding boxes drawn)
+        captureCtx.drawImage(canvasElement, 0, 0);
+
+        const imageData = captureCanvas.toDataURL('image/png');
+
+        // send to server
+        fetch('/save-face-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: imageData })
+        })
+        .then(r => r.json())
+        .then(data => {
+          if (data.success) {
+            showFeedback(`✅ Face image saved successfully! ${lastDetectionResults.detections.length} face(s) captured.`, 'success');
+          } else {
+            showFeedback('❌ Error saving image: ' + (data.error || 'unknown'), 'error');
+          }
+        })
+        .catch(err => showFeedback('❌ Network error: ' + err.message, 'error'));
+
+      } catch (err) {
+        showFeedback('❌ Capture error: ' + err.message, 'error');
+      }
+    }
+
+    function showFeedback(message, type) {
+      feedbackElement.textContent = message;
+      feedbackElement.style.display = 'block';
+      feedbackElement.style.backgroundColor = type === 'success' ? '#4CAF50' : '#f44336';
+      setTimeout(() => { feedbackElement.style.display = 'none'; }, 3000);
+    }
+
+    function viewGallery() {
+      window.open('/gallery', '_blank');
+    }
+
+    // placeholder canvas until camera starts
+    canvasElement.width = 640;
+    canvasElement.height = 480;
+    canvasCtx.fillStyle = '#f0f0f0';
+    canvasCtx.fillRect(0, 0, canvasElement.width, canvasElement.height);
+    canvasCtx.fillStyle = '#666';
+    canvasCtx.font = '20px Arial';
+    canvasCtx.textAlign = 'center';
+    canvasCtx.fillText('Click "Start Camera" to begin', canvasElement.width / 2, canvasElement.height / 2);
+  </script>
+</body>
+</html>

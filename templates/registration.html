@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Registration with Camera</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .btn-green { background-color: #4CAF50; }
+    .btn-green:hover { background-color: #43a047; }
+  </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen">
+  <div class="bg-white shadow-lg rounded-2xl p-8 w-full max-w-4xl">
+    <h2 class="text-2xl font-bold text-center mb-6" style="color:#4CAF50;">Register</h2>
+
+    {% if error %}
+      <p class="text-red-500 text-sm mb-4">{{ error }}</p>
+    {% endif %}
+    {% if success %}
+      <p class="text-green-600 text-sm mb-4">{{ success }}</p>
+    {% endif %}
+
+    <form id="regForm" action="/register" method="POST" class="space-y-4" autocomplete="off">
+      <div>
+        <label class="block text-sm font-medium">User ID</label>
+        <input type="text" name="person_id" required
+               placeholder="Enter your User ID"
+               title="User ID"
+               class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-green-500 outline-none" />
+      </div>
+
+      <div>
+        <label class="block text-sm font-medium">Full Name</label>
+        <input type="text" name="name" required
+               placeholder="Enter your Full Name"
+               title="Full Name"
+               class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-green-500 outline-none" />
+      </div>
+
+      <!-- Webcam -->
+      <div class="space-y-2">
+        <label class="block text-sm font-medium">Take Photo</label>
+        <video id="video" width="100%" autoplay class="border rounded-lg"></video>
+        <canvas id="canvas" class="hidden"></canvas>
+        <input type="hidden" name="photo" id="photo">
+        <div class="flex gap-2 mt-2">
+          <button type="button" id="captureBtn" class="btn-green text-white px-4 py-2 rounded-lg">📸 Capture</button>
+          <button type="button" id="clearBtn" class="px-4 py-2 border rounded-lg">Clear</button>
+        </div>
+        <div id="preview" class="mt-2"></div>
+      </div>
+
+      <button type="submit" class="w-full text-white py-2 rounded-lg btn-green">Register</button>
+    </form>
+
+    <p class="mt-4 text-sm">
+      After registering you can view all entries at <a href="/list" class="text-green-600">/list</a>
+    </p>
+
+    {% if people %}
+    <div class="mt-8">
+      <h3 class="text-xl font-semibold mb-3">Registered People</h3>
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+        {% for pid, info in people.items() %}
+          <div class="border rounded-lg p-3 flex flex-col items-center">
+            {% set ref_jpg = 'reference_faces/' + pid + '.jpg' %}
+            {% set ref_png = 'reference_faces/' + pid + '.png' %}
+            <img src="{{ url_for('static', filename=ref_jpg) }}" data-fallback="{{ url_for('static', filename=ref_png) }}" onerror="this.onerror=null; this.src=this.getAttribute('data-fallback');" alt="{{ info.name }}" class="w-24 h-24 object-cover rounded-full mb-2" />
+            <div class="text-center">
+              <div class="font-semibold">{{ info.name }}</div>
+              <div class="text-gray-500 text-sm">ID: {{ pid }}</div>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const photoInput = document.getElementById('photo');
+    const preview = document.getElementById('preview');
+    const captureBtn = document.getElementById('captureBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const form = document.getElementById('regForm');
+    const ctx = canvas.getContext('2d');
+
+    // Start webcam (must be localhost or https)
+    navigator.mediaDevices.getUserMedia({ video: true })
+      .then(stream => {
+        video.srcObject = stream;
+        video.onloadedmetadata = () => {
+          // set canvas to video size (important)
+          canvas.width = video.videoWidth || 320;
+          canvas.height = video.videoHeight || 240;
+        };
+      })
+      .catch(err => {
+        console.error("Camera error:", err);
+        alert("Unable to access camera. Are you on localhost or using HTTPS? Check browser permissions.");
+      });
+
+    captureBtn.addEventListener('click', () => {
+      if (!canvas.width) {
+        canvas.width = video.videoWidth || 320;
+        canvas.height = video.videoHeight || 240;
+      }
+      // downscale if too large and encode as JPEG to reduce size
+      const maxW = 640, maxH = 480;
+      let w = video.videoWidth || 320;
+      let h = video.videoHeight || 240;
+      const scale = Math.min(1, maxW / w, maxH / h);
+      w = Math.round(w * scale); h = Math.round(h * scale);
+      canvas.width = w; canvas.height = h;
+      ctx.drawImage(video, 0, 0, w, h);
+      const imageData = canvas.toDataURL('image/jpeg', 0.8);
+      photoInput.value = imageData;
+      preview.innerHTML = `<img src="${imageData}" alt="Preview" class="mt-2 rounded-lg border" />`;
+    });
+
+    clearBtn.addEventListener('click', () => {
+      photoInput.value = '';
+      preview.innerHTML = '';
+    });
+
+    // Prevent submitting without capturing photo (optional)
+    form.addEventListener('submit', (e) => {
+      // remove this check if you want photo optional
+      if (!photoInput.value) {
+        e.preventDefault();
+        alert("Please capture a photo before submitting.");
+      }
+    });
+  </script>
+</body>
+</html>
